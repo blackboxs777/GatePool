@@ -39,7 +39,7 @@ function hideLogin() {
 }
 
 async function initAuth() {
-  const st = await fetch('/api/auth/status').then(r => r.json());
+  const st = await fetch('api/auth/status').then(r => r.json());
   if (st.auth_required) {
     document.getElementById('btnLogout').classList.remove('hidden');
     if (!st.authenticated) {
@@ -57,7 +57,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
   errEl.classList.add('hidden');
   try {
     const pw = document.getElementById('loginPassword').value;
-    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
+    await api('api/login', { method: 'POST', body: JSON.stringify({ password: pw }) });
     hideLogin();
     await loadAll();
   } catch (err) {
@@ -67,7 +67,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 });
 
 document.getElementById('btnLogout').addEventListener('click', async () => {
-  await fetch('/api/logout', { method: 'POST' });
+  await fetch('api/logout', { method: 'POST' });
   showLogin();
 });
 
@@ -85,7 +85,7 @@ document.querySelectorAll('.tab').forEach(btn => {
 
 async function loadAll() {
   try {
-    const ov = await api('/api/overview');
+    const ov = await api('api/overview');
     state.overview = ov;
     renderOverview(ov);
     renderSlots(ov.slots || []);
@@ -101,7 +101,7 @@ async function loadVPNGateServers() {
   const params = new URLSearchParams();
   if (q) params.set('q', q);
   if (c) params.set('country', c);
-  const data = await api('/api/vpngate/servers?' + params.toString());
+  const data = await api('api/vpngate/servers?' + params.toString());
   state.servers = data.servers || [];
   renderPoolTable(state.servers, data.total || 0);
 }
@@ -281,7 +281,7 @@ function renderPoolTable(servers, total) {
 document.getElementById('btnSyncFeed').addEventListener('click', async () => {
   try {
     toast('正在从 VPN Gate 同步最新节点列表...');
-    const res = await api('/api/vpngate/sync', { method: 'POST' });
+    const res = await api('api/vpngate/sync', { method: 'POST' });
     toast(`同步完成，共获取 ${res.count} 个有效节点`);
     await loadAll();
     if (document.getElementById('tabPool').classList.contains('active')) {
@@ -294,7 +294,7 @@ document.getElementById('btnSyncFeed').addEventListener('click', async () => {
 
 document.getElementById('btnRefreshAll').addEventListener('click', async () => {
   try {
-    const res = await api('/api/slots/refresh-all', { method: 'POST' });
+    const res = await api('api/slots/refresh-all', { method: 'POST' });
     toast(`已触发 ${res.triggered} 个节点刷新 IP`);
     await loadAll();
   } catch (e) {
@@ -381,10 +381,10 @@ document.getElementById('slotForm').addEventListener('submit', async (e) => {
   try {
     if (id) {
       if (!payload.port) delete payload.port;
-      await api(`/api/slots/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+      await api(`api/slots/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
       toast('节点配置已更新');
     } else {
-      await api('/api/slots', { method: 'POST', body: JSON.stringify(payload) });
+      await api('api/slots', { method: 'POST', body: JSON.stringify(payload) });
       toast('节点已创建，正在连接 VPN...');
     }
     closeSlotModal();
@@ -397,7 +397,7 @@ document.getElementById('slotForm').addEventListener('submit', async (e) => {
 
 async function toggleSlotEnabled(id, enabled) {
   try {
-    await api(`/api/slots/${id}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
+    await api(`api/slots/${id}`, { method: 'PUT', body: JSON.stringify({ enabled }) });
     toast(enabled ? '节点已启用，正在连接...' : '节点已停用');
     await loadAll();
   } catch (e) {
@@ -407,7 +407,7 @@ async function toggleSlotEnabled(id, enabled) {
 
 async function refreshSlot(id) {
   try {
-    await api(`/api/slots/${id}/refresh?async=1`, { method: 'POST' });
+    await api(`api/slots/${id}/refresh?async=1`, { method: 'POST' });
     toast('正在切换至新的唯一出口节点...');
     await loadAll();
   } catch (e) {
@@ -418,7 +418,7 @@ async function refreshSlot(id) {
 async function testSlot(id) {
   try {
     toast('正在通过隧道检测出口 IP...');
-    const snap = await api(`/api/slots/${id}/test`, { method: 'POST' });
+    const snap = await api(`api/slots/${id}/test`, { method: 'POST' });
     toast(`检测成功: ${snap.exit?.exit_ip} (${snap.exit?.latency_ms}ms)`);
     await loadAll();
   } catch (e) {
@@ -430,7 +430,7 @@ async function testSlot(id) {
 async function deleteSlot(id, name) {
   if (!confirm(`确定删除节点「${name}」？对应的 Docker Worker 容器将被停止并销毁。`)) return;
   try {
-    await api(`/api/slots/${id}`, { method: 'DELETE' });
+    await api(`api/slots/${id}`, { method: 'DELETE' });
     toast('节点已删除');
     await loadAll();
   } catch (e) {

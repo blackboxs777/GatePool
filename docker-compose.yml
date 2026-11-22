@@ -27,8 +27,8 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/app/data
     ports:
-      - "${PANEL_PORT:-8080}:${PANEL_PORT:-8080}"
-      - "${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}:${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}"
+      - "${PANEL_BIND_IP:-0.0.0.0}:${PANEL_PORT:-8080}:${PANEL_PORT:-8080}"
+      - "${SOCKS_BIND_IP:-0.0.0.0}:${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}:${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}"
     networks:
       - gatepool-net
 

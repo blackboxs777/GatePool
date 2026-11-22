@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GatePool · VPN Gate 多节点代理池控制面板</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="loginOverlay" class="overlay hidden">
+    <div class="modal auth-modal">
+      <div class="modal-header">
+        <h2>GatePool 访问验证</h2>
+      </div>
+      <form id="loginForm" class="form-stack">
+        <p class="muted">请输入面板访问密码（环境变量 <code>PANEL_PASSWORD</code>）</p>
+        <input id="loginPassword" type="password" placeholder="输入面板密码" required />
+        <div id="loginError" class="error-text hidden"></div>
+        <button type="submit" class="btn btn-primary">登录面板</button>
+      </form>
+    </div>
+  </div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>GatePool</h1>
+        <span class="subtitle">VPN Gate 独享客户端 · 多节点隔离代理池</span>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnSyncFeed" class="btn btn-secondary">同步 VPN Gate 列表</button>
+      <button id="btnRefreshAll" class="btn btn-secondary">全部刷新 IP</button>
+      <button id="btnAddSlot" class="btn btn-primary">+ 新增代理节点</button>
+      <button id="btnLogout" class="btn btn-ghost hidden">退出</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">在线节点 / 总槽位</div>
+        <div class="stat-value"><span id="statOnline">0</span> <span class="stat-sub">/ <span id="statTotal">0</span></span></div>
+        <div class="stat-meta">保证各在线节点出口 IP 互不相同</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">唯一出口 IP 数</div>
+        <div class="stat-value" id="statUniqueIPs">0</div>
+        <div class="stat-meta">VPS 真实 IP: <code id="statVpsIP">检测中...</code></div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">统一轮询入口 (Socket)</div>
+        <div class="stat-value" id="statGateway">—</div>
+        <div class="stat-meta" id="statGatewayMeta">未启用</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">VPN Gate 节点池</div>
+        <div class="stat-value" id="statPoolCount">0</div>
+        <div class="stat-meta">上次同步: <span id="statPoolTime">—</span></div>
+      </div>
+    </section>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="slots">节点槽位管理 (SOCKS5 / HTTP)</button>
+      <button class="tab" data-tab="pool">VPN Gate 节点库浏览</button>
+    </div>
+
+    <section id="tabSlots" class="tab-panel active">
+      <div id="slotsEmpty" class="empty-state hidden">
+        <h3>尚未创建代理节点槽位</h3>
+        <p>点击右上角「+ 新增代理节点」，每个槽位将自动启动独立 Docker 容器并连接一个不同的 VPN Gate 出口节点，提供专属 SOCKS5 / HTTP Socket 端口。</p>
+        <button id="btnEmptyAdd" class="btn btn-primary">+ 创建第一个节点</button>
+      </div>
+      <div id="slotsGrid" class="slots-grid"></div>
+    </section>
+
+    <section id="tabPool" class="tab-panel">
+      <div class="toolbar">
+        <input id="poolSearch" type="text" placeholder="搜索主机名 / IP / 国家 / 运营商..." />
+        <select id="poolCountry">
+          <option value="">全部国家/地区</option>
+        </select>
+        <span class="muted" id="poolFilterCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>状态</th>
+              <th>主机名 / IP</th>
+              <th>国家/地区</th>
+              <th>协议端口</th>
+              <th>评分 Score</th>
+              <th>速度</th>
+              <th>Ping</th>
+              <th>在线时长</th>
+              <th>会话数</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="poolTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Create/Edit Slot Modal -->
+  <div id="slotModal" class="overlay hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="slotModalTitle">新增代理节点</h2>
+        <button class="btn-icon" onclick="closeSlotModal()">✕</button>
+      </div>
+      <form id="slotForm" class="form-stack">
+        <input type="hidden" id="editSlotId" />
+        <div class="form-row">
+          <label>节点名称
+            <input id="fName" type="text" placeholder="例如: jp-node-1" required />
+          </label>
+          <label>监听端口 (Socket)
+            <input id="fPort" type="number" placeholder="留空自动分配" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label>国家/地区筛选
+            <select id="fCountry">
+              <option value="">不限国家 (自动择优)</option>
+            </select>
+          </label>
+          <label>指定 VPN Gate IP (可选)
+            <input id="fPinnedIP" type="text" placeholder="留空自动选择稳定节点" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label>最低速度 (Mbps, 0不限)
+            <input id="fMinSpeed" type="number" step="0.1" min="0" value="0" />
+          </label>
+          <label>最大 Ping (ms, 0不限)
+            <input id="fMaxPing" type="number" min="0" value="0" />
+          </label>
+        </div>
+        <div class="form-row">
+          <label>代理用户名 (可选)
+            <input id="fUsername" type="text" placeholder="留空则无需认证" />
+          </label>
+          <label>代理密码 (可选)
+            <div class="input-with-btn">
+              <input id="fPassword" type="text" placeholder="留空则无需认证" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="genRandomAuth()">随机生成</button>
+            </div>
+          </label>
+        </div>
+        <div class="checkbox-row">
+          <label class="checkbox-label">
+            <input id="fEnabled" type="checkbox" checked /> 启用节点（立即启动容器并连接）
+          </label>
+          <label class="checkbox-label">
+            <input id="fAutoRotate" type="checkbox" checked /> 节点失效时自动切换新 IP
+          </label>
+        </div>
+        <div id="slotFormError" class="error-text hidden"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" onclick="closeSlotModal()">取消</button>
+          <button type="submit" class="btn btn-primary">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Slot Details & Events Modal -->
+  <div id="detailModal" class="overlay hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2 id="detailTitle">节点详情</h2>
+        <button class="btn-icon" onclick="closeDetailModal()">✕</button>
+      </div>
+      <div id="detailBody" class="detail-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

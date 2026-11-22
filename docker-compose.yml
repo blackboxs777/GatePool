@@ -1,0 +1,38 @@
+services:
+  gatepool:
+    build: .
+    container_name: gatepool-controller
+    restart: unless-stopped
+    environment:
+      PANEL_PORT: ${PANEL_PORT:-8080}
+      PANEL_PASSWORD: ${PANEL_PASSWORD:-change-me-please}
+      SOCKS_PORT_START: ${SOCKS_PORT_START:-10800}
+      SOCKS_PORT_END: ${SOCKS_PORT_END:-10850}
+      POOL_GATEWAY_PORT: ${POOL_GATEWAY_PORT:-10800}
+      POOL_GATEWAY_USER: ${POOL_GATEWAY_USER:-}
+      POOL_GATEWAY_PASS: ${POOL_GATEWAY_PASS:-}
+      DEFAULT_PROXY_USER: ${DEFAULT_PROXY_USER:-}
+      DEFAULT_PROXY_PASS: ${DEFAULT_PROXY_PASS:-}
+      VPNGATE_API_URLS: ${VPNGATE_API_URLS:-https://www.vpngate.net/api/iphone/,http://www.vpngate.net/api/iphone/}
+      VPNGATE_SYNC_INTERVAL: ${VPNGATE_SYNC_INTERVAL:-15m}
+      HEALTH_CHECK_INTERVAL: ${HEALTH_CHECK_INTERVAL:-30s}
+      MAX_HEALTH_FAILURES: ${MAX_HEALTH_FAILURES:-2}
+      CONNECT_TIMEOUT: ${CONNECT_TIMEOUT:-45s}
+      DATA_DIR: /app/data
+      WORKER_CTX_DIR: /app/worker-ctx
+      DOCKER_SOCKET: /var/run/docker.sock
+      DOCKER_NETWORK: gatepool-net
+      WORKER_IMAGE: gatepool-worker:latest
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data
+    ports:
+      - "${PANEL_PORT:-8080}:${PANEL_PORT:-8080}"
+      - "${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}:${SOCKS_PORT_START:-10800}-${SOCKS_PORT_END:-10850}"
+    networks:
+      - gatepool-net
+
+networks:
+  gatepool-net:
+    name: gatepool-net
+    driver: bridge

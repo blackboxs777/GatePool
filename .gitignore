@@ -1,0 +1,18 @@
+# Data & runtime state
+data/
+*.db
+*.log
+
+# Binaries
+/gatepool-controller
+/gatepool-worker
+/bin/
+*.exe
+
+# Env & local overrides
+.env
+
+# IDE
+.vscode/
+.idea/
+.DS_Store

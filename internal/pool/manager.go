@@ -558,14 +558,20 @@ func (m *Manager) DeleteSlot(id string) error {
 
 // RefreshSlotIP forces rotation to a NEW VPN Gate node with a guaranteed different, unique exit IP.
 func (m *Manager) RefreshSlotIP(ctx context.Context, id string, async bool) (store.SlotSnapshot, error) {
-	m.mu.RLock()
+	m.mu.Lock()
 	s, ok := m.slots[id]
 	if !ok {
-		m.mu.RUnlock()
+		m.mu.Unlock()
 		return store.SlotSnapshot{}, errors.New("slot not found")
 	}
 	enabled := s.cfg.Enabled
-	m.mu.RUnlock()
+	if enabled && s.cfg.PinnedServerIP != "" {
+		// Unpin on manual IP refresh so the slot can rotate to a new unique node
+		s.cfg.PinnedServerIP = ""
+		s.cfg.UpdatedAt = time.Now()
+		m.persistSlotsLocked()
+	}
+	m.mu.Unlock()
 
 	if !enabled {
 		return store.SlotSnapshot{}, errors.New("slot is disabled; enable it before refreshing")
@@ -814,7 +820,11 @@ func (m *Manager) rotateSlot(id string, reason string, excludeOwnCurrentIP bool)
 
 		cand, err := m.pickAndReserveCandidate(id, cfg, triedThisRound)
 		if err != nil {
-			lastErr = err
+			if lastErr == nil {
+				lastErr = err
+			} else {
+				lastErr = fmt.Errorf("%v (and no more candidates: %v)", lastErr, err)
+			}
 			break
 		}
 		triedThisRound[cand.IP] = true
@@ -928,28 +938,42 @@ func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, e
 		}
 	}
 
+	var countryMatched, excludedCount, filteredSpeedPing int
+
 	// Pass 1: respect cooldowns; Pass 2: allow cooled-down servers if nothing else matches
 	for pass := 0; pass < 2; pass++ {
 		for _, srv := range m.servers {
 			if cfg.PinnedServerIP != "" && srv.IP != cfg.PinnedServerIP {
 				continue
 			}
-			if excluded[srv.IP] {
-				continue
-			}
-			if pass == 0 {
-				if exp, cooled := m.cooldowns[srv.IP]; cooled && now.Before(exp) {
-					continue
-				}
-			}
 			if cfg.PinnedServerIP == "" {
 				if cfg.Country != "" && !strings.EqualFold(srv.CountryShort, cfg.Country) {
 					continue
 				}
+				if pass == 0 {
+					countryMatched++
+				}
 				if cfg.MinSpeedMbps > 0 && srv.SpeedMbps < cfg.MinSpeedMbps {
+					if pass == 0 {
+						filteredSpeedPing++
+					}
 					continue
 				}
 				if cfg.MaxPing > 0 && srv.Ping > cfg.MaxPing {
+					if pass == 0 {
+						filteredSpeedPing++
+					}
+					continue
+				}
+			}
+			if excluded[srv.IP] {
+				if pass == 0 {
+					excludedCount++
+				}
+				continue
+			}
+			if pass == 0 {
+				if exp, cooled := m.cooldowns[srv.IP]; cooled && now.Before(exp) {
 					continue
 				}
 			}
@@ -960,7 +984,10 @@ func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, e
 		}
 	}
 
-	return vpngate.Server{}, fmt.Errorf("no unique available VPN Gate servers matching filter (country=%q)", cfg.Country)
+	return vpngate.Server{}, fmt.Errorf(
+		"no unique available VPN Gate servers (total=%d, country=%q matched=%d, excluded=%d, filtered_speed_ping=%d, pinned=%q)",
+		len(m.servers), cfg.Country, countryMatched, excludedCount, filteredSpeedPing, cfg.PinnedServerIP,
+	)
 }
 
 func (m *Manager) confirmUniqueExit(slotID string, srv vpngate.Server, exit *store.ExitInfo, oldExitIP string, reason string) bool {

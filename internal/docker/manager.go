@@ -449,10 +449,18 @@ func (m *Manager) ConnectVPN(ctx context.Context, workerIP string, reqBody Conne
 		return nil, err
 	}
 	if resp.StatusCode >= 300 || st.State != "connected" {
-		if st.LastError != "" {
-			return &st, errors.New(st.LastError)
+		errMsg := st.LastError
+		if errMsg == "" {
+			errMsg = fmt.Sprintf("worker connect failed (http %d, state=%s)", resp.StatusCode, st.State)
 		}
-		return &st, fmt.Errorf("worker connect failed (http %d, state=%s)", resp.StatusCode, st.State)
+		if st.LogTail != "" {
+			lines := strings.Split(strings.TrimSpace(st.LogTail), "\n")
+			if len(lines) > 3 {
+				lines = lines[len(lines)-3:]
+			}
+			errMsg = errMsg + " | " + strings.Join(lines, " / ")
+		}
+		return &st, errors.New(errMsg)
 	}
 	return &st, nil
 }

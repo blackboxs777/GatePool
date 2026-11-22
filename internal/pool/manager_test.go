@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -212,6 +213,70 @@ func TestUniqueExitIPsAndAutoFailover(t *testing.T) {
 	if snap1.Exit.ExitIP == snap2.Exit.ExitIP {
 		t.Fatalf("slot-1 and slot-2 ended up with identical exit IPs: %s", snap1.Exit.ExitIP)
 	}
+}
+
+func TestPinnedServerRefreshAndErrorPreservation(t *testing.T) {
+	csvPayload := makeTestCSVServer([]struct {
+		name, ip, country string
+		score             int
+	}{
+		{"srv1", "198.51.100.1", "JP", 5000000},
+		{"srv2", "198.51.100.2", "JP", 4000000},
+	})
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(csvPayload))
+	}))
+	defer feed.Close()
+
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		PanelPort:           8080,
+		SocksPortStart:      31100,
+		SocksPortEnd:        31150,
+		PoolGatewayPort:     0,
+		VPNGateAPIURLs:      []string{feed.URL},
+		VPNGateSyncInterval: 10 * time.Minute,
+		HealthCheckInterval: 10 * time.Minute,
+		MaxHealthFailures:   1,
+		ConnectTimeout:      5 * time.Second,
+	}
+
+	rt := newFakeRuntime()
+	rt.failNext["198.51.100.1"] = true
+	prober := &fakeProber{rt: rt, exitMap: map[string]string{}}
+
+	mgr := NewManager(cfg, st, vpngate.NewClient(cfg.VPNGateAPIURLs), rt, prober)
+	mgr.bindHost = "127.0.0.1"
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Stop()
+
+	// 1. Pinned server failure must preserve "simulated connect error" instead of masking with "no unique available..."
+	s1, err := mgr.CreateSlot(CreateSlotInput{Name: "pinned-fail", Port: 31101, Country: "JP", PinnedServerIP: "198.51.100.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snap, _ := mgr.GetSlot(s1.Config.ID)
+		if snap.Status == store.StatusError {
+			if !strings.Contains(snap.LastError, "simulated connect error") {
+				t.Fatalf("expected underlying error preserved, got: %s", snap.LastError)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 2. Refreshing a pinned slot must unpin it and connect to the other available JP server (198.51.100.2)
+	if _, err := mgr.RefreshSlotIP(context.Background(), s1.Config.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	waitSlotOnline(t, mgr, s1.Config.ID, "198.51.100.2")
 }
 
 func snapWorkerIP(mgr *Manager, id string) string {

@@ -167,6 +167,9 @@ func SanitizeOVPN(raw string, fallbackIP string) (*SanitizedConfig, error) {
 			if len(fields) >= 2 {
 				cipherSeen = strings.ToUpper(fields[1])
 			}
+		case "data-ciphers", "data-ciphers-fallback":
+			// Emitted cleanly in footer with OpenVPN 2.6 compatibility
+			continue
 		case "redirect-gateway":
 			hasRedirectGateway = true
 		case "resolv-retry":

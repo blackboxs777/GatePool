@@ -255,8 +255,9 @@ func TestPinnedServerRefreshAndErrorPreservation(t *testing.T) {
 	}
 	defer mgr.Stop()
 
-	// 1. Pinned server failure must preserve "simulated connect error" instead of masking with "no unique available..."
-	s1, err := mgr.CreateSlot(CreateSlotInput{Name: "pinned-fail", Port: 31101, Country: "JP", PinnedServerIP: "198.51.100.1"})
+	// 1. With auto_rotate=false, pinned server failure must stay pinned and preserve "simulated connect error"
+	autoOff := false
+	s1, err := mgr.CreateSlot(CreateSlotInput{Name: "pinned-fail", Port: 31101, Country: "JP", PinnedServerIP: "198.51.100.1", AutoRotate: &autoOff})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +278,14 @@ func TestPinnedServerRefreshAndErrorPreservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitSlotOnline(t, mgr, s1.Config.ID, "198.51.100.2")
+
+	// 3. With auto_rotate=true, pinned server failure must automatically fall back to another JP server (198.51.100.2)
+	_ = mgr.DeleteSlot(s1.Config.ID)
+	s2, err := mgr.CreateSlot(CreateSlotInput{Name: "pinned-fallback", Port: 31102, Country: "JP", PinnedServerIP: "198.51.100.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSlotOnline(t, mgr, s2.Config.ID, "198.51.100.2")
 }
 
 func snapWorkerIP(mgr *Manager, id string) string {

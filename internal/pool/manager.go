@@ -820,12 +820,19 @@ func (m *Manager) rotateSlot(id string, reason string, excludeOwnCurrentIP bool)
 
 		cand, err := m.pickAndReserveCandidate(id, cfg, triedThisRound)
 		if err != nil {
-			if lastErr == nil {
-				lastErr = err
-			} else {
-				lastErr = fmt.Errorf("%v (and no more candidates: %v)", lastErr, err)
+			if cfg.PinnedServerIP != "" && cfg.AutoRotate {
+				m.clearPinnedServer(id, cfg.PinnedServerIP, lastErr)
+				cfg.PinnedServerIP = ""
+				cand, err = m.pickAndReserveCandidate(id, cfg, triedThisRound)
 			}
-			break
+			if err != nil {
+				if lastErr == nil {
+					lastErr = err
+				} else {
+					lastErr = fmt.Errorf("%v (and no more candidates: %v)", lastErr, err)
+				}
+				break
+			}
 		}
 		triedThisRound[cand.IP] = true
 
@@ -1028,6 +1035,21 @@ func (m *Manager) confirmUniqueExit(slotID string, srv vpngate.Server, exit *sto
 		addEventLocked(s, "connected", fmt.Sprintf("Connected via %s (%s), exit IP %s", srv.HostName, srv.CountryShort, exit.ExitIP), "", exit.ExitIP)
 	}
 	return true
+}
+
+func (m *Manager) clearPinnedServer(slotID string, pinnedIP string, cause error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s, ok := m.slots[slotID]; ok && s.cfg.PinnedServerIP == pinnedIP {
+		s.cfg.PinnedServerIP = ""
+		s.cfg.UpdatedAt = time.Now()
+		msg := fmt.Sprintf("Pinned server %s unavailable, falling back to pool", pinnedIP)
+		if cause != nil {
+			msg = fmt.Sprintf("Pinned server %s failed (%v), falling back to pool", pinnedIP, cause)
+		}
+		addEventLocked(s, "rotated", msg, pinnedIP, "")
+		m.persistSlotsLocked()
+	}
 }
 
 func (m *Manager) failRotation(slotID string, errMsg string) {

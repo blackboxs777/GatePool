@@ -470,8 +470,39 @@ function closeDetailModal() {
 }
 
 // Helpers
+function fallbackCopyText(text, msg) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (_) {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  if (ok) {
+    toast(msg || '已复制');
+  } else {
+    window.prompt('浏览器限制了自动剪贴板写入，请手动复制:', text);
+  }
+}
+
 function copyText(text, msg) {
-  navigator.clipboard.writeText(text).then(() => toast(msg || '已复制'));
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text)
+      .then(() => toast(msg || '已复制'))
+      .catch(() => fallbackCopyText(text, msg));
+    return;
+  }
+  fallbackCopyText(text, msg);
 }
 function fmtBytes(b) {
   b = Number(b || 0);
@@ -496,7 +527,12 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 function escAttr(s) {
-  return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  return String(s ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 (async function boot() {

@@ -51,12 +51,12 @@ type slotState struct {
 }
 
 type Manager struct {
-	cfg       *config.Config
-	store     *store.Store
-	vgClient  *vpngate.Client
-	runtime   WorkerRuntime
-	prober    ExitProber
-	bindHost  string // "0.0.0.0" in prod, "127.0.0.1" in tests
+	cfg      *config.Config
+	store    *store.Store
+	vgClient *vpngate.Client
+	runtime  WorkerRuntime
+	prober   ExitProber
+	bindHost string // "0.0.0.0" in prod, "127.0.0.1" in tests
 
 	mu           sync.RWMutex
 	slots        map[string]*slotState
@@ -918,6 +918,8 @@ func (m *Manager) rotateSlot(id string, reason string, excludeOwnCurrentIP bool)
 	m.failRotation(id, msg)
 }
 
+const minCandidateUptimeSec int64 = 24 * 3600
+
 func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, extraExclude map[string]bool) (vpngate.Server, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -945,7 +947,7 @@ func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, e
 		}
 	}
 
-	var countryMatched, excludedCount, filteredSpeedPing int
+	var countryMatched, excludedCount, filteredUptime, filteredSpeedPing int
 
 	// Pass 1: respect cooldowns; Pass 2: allow cooled-down servers if nothing else matches
 	for pass := 0; pass < 2; pass++ {
@@ -959,6 +961,12 @@ func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, e
 				}
 				if pass == 0 {
 					countryMatched++
+				}
+				if srv.UptimeSec < minCandidateUptimeSec {
+					if pass == 0 {
+						filteredUptime++
+					}
+					continue
 				}
 				if cfg.MinSpeedMbps > 0 && srv.SpeedMbps < cfg.MinSpeedMbps {
 					if pass == 0 {
@@ -992,8 +1000,8 @@ func (m *Manager) pickAndReserveCandidate(slotID string, cfg store.SlotConfig, e
 	}
 
 	return vpngate.Server{}, fmt.Errorf(
-		"no unique available VPN Gate servers (total=%d, country=%q matched=%d, excluded=%d, filtered_speed_ping=%d, pinned=%q)",
-		len(m.servers), cfg.Country, countryMatched, excludedCount, filteredSpeedPing, cfg.PinnedServerIP,
+		"no unique available VPN Gate servers (total=%d, country=%q matched=%d, excluded=%d, filtered_uptime=%d, filtered_speed_ping=%d, pinned=%q)",
+		len(m.servers), cfg.Country, countryMatched, excludedCount, filteredUptime, filteredSpeedPing, cfg.PinnedServerIP,
 	)
 }
 

@@ -288,6 +288,97 @@ func TestPinnedServerRefreshAndErrorPreservation(t *testing.T) {
 	waitSlotOnline(t, mgr, s2.Config.ID, "198.51.100.2")
 }
 
+func TestMinimumUptime24Hours(t *testing.T) {
+	makeCSVWithUptime := func(servers []struct {
+		name, ip, country string
+		score             int
+		uptimeMs          int64
+	}) string {
+		lines := "*vpn_servers\n#HostName,IP,Score,Ping,Speed,CountryLong,CountryShort,NumVpnSessions,Uptime,TotalUsers,TotalTraffic,LogType,Operator,Message,OpenVPN_ConfigData_Base64\n"
+		for _, s := range servers {
+			ovpn := fmt.Sprintf("client\ndev tun\nproto tcp\nremote %s 443\ncipher AES-128-CBC\nauth SHA1\n", s.ip)
+			b64 := base64.StdEncoding.EncodeToString([]byte(ovpn))
+			lines += fmt.Sprintf("%s,%s,%d,10,50000000,%s,%s,5,%d,10,1000,2weeks,op,msg,%s\n", s.name, s.ip, s.score, s.country, s.country, s.uptimeMs, b64)
+		}
+		return lines
+	}
+
+	csvPayload := makeCSVWithUptime([]struct {
+		name, ip, country string
+		score             int
+		uptimeMs          int64
+	}{
+		{"jp-young", "198.51.100.11", "JP", 9000000, 86399000},  // 23h59m59s (< 24h)
+		{"jp-mature", "198.51.100.12", "JP", 1000000, 86400000}, // exactly 24h (>= 24h)
+		{"us-young", "198.51.100.21", "US", 5000000, 3600000},   // 1h (< 24h)
+	})
+
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(csvPayload))
+	}))
+	defer feed.Close()
+
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		PanelPort:           8080,
+		SocksPortStart:      31200,
+		SocksPortEnd:        31250,
+		PoolGatewayPort:     0,
+		VPNGateAPIURLs:      []string{feed.URL},
+		VPNGateSyncInterval: 10 * time.Minute,
+		HealthCheckInterval: 10 * time.Minute,
+		MaxHealthFailures:   1,
+		ConnectTimeout:      5 * time.Second,
+	}
+
+	rt := newFakeRuntime()
+	prober := &fakeProber{rt: rt, exitMap: map[string]string{}}
+	mgr := NewManager(cfg, st, vpngate.NewClient(cfg.VPNGateAPIURLs), rt, prober)
+	mgr.bindHost = "127.0.0.1"
+	if err := mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Stop()
+
+	// 1. Auto-select in JP must skip higher-scored jp-young (<24h) and pick jp-mature (>=24h)
+	sJP, err := mgr.CreateSlot(CreateSlotInput{Name: "jp-slot", Port: 31201, Country: "JP"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSlotOnline(t, mgr, sJP.Config.ID, "198.51.100.12")
+
+	// 2. Auto-select in US (where only <24h node exists) must fail with filtered_uptime=1
+	sUS, err := mgr.CreateSlot(CreateSlotInput{Name: "us-slot", Port: 31202, Country: "US"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		snap, _ := mgr.GetSlot(sUS.Config.ID)
+		if snap.Status == store.StatusError {
+			if !strings.Contains(snap.LastError, "filtered_uptime=1") {
+				t.Fatalf("expected filtered_uptime=1 in error, got: %s", snap.LastError)
+			}
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if snap, _ := mgr.GetSlot(sUS.Config.ID); snap.Status != store.StatusError {
+		t.Fatalf("expected us-slot to enter error state, got %s", snap.Status)
+	}
+
+	// 3. Explicit pinned server still works even if uptime < 24h
+	autoOff := false
+	sPinned, err := mgr.CreateSlot(CreateSlotInput{Name: "us-pinned", Port: 31203, Country: "US", PinnedServerIP: "198.51.100.21", AutoRotate: &autoOff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSlotOnline(t, mgr, sPinned.Config.ID, "198.51.100.21")
+}
+
 func snapWorkerIP(mgr *Manager, id string) string {
 	snap, _ := mgr.GetSlot(id)
 	return snap.WorkerIP
